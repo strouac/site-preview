@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex, nofollow">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>Private preview</title>
+<style>*{box-sizing:border-box}html,body{height:100%;margin:0}body{display:grid;place-items:center;background:#17332f;color:#fff;font:18px/1.5 system-ui,sans-serif}
+form{width:min(420px,100vw - 40px)}h1{font-size:32px;line-height:1.1;margin:0 0 8px}p{margin:0 0 20px}label{display:block;font-weight:600;margin-bottom:6px}
+input,button{width:100%;font:inherit;padding:13px 14px;border-radius:6px;border:0}button{margin-top:12px;background:#d9bb78;color:#17332f;font-weight:700;cursor:pointer}button:disabled{opacity:.6}
+input:focus-visible,button:focus-visible{outline:3px solid #fff;outline-offset:2px}#msg{min-height:1.5em;margin:12px 0 0}iframe{position:fixed;inset:0;width:100%;height:100%;border:0;background:#fff}</style></head>
+<body><form id="f"><h1>Private preview</h1><p>Enter the password you were given to see the site.</p>
+<label for="p">Password</label><input id="p" type="text" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" required>
+<button id="b">Open the site</button><p id="msg" role="status"></p></form>
+<script>{
+const $ = i => document.getElementById(i), norm = p => p.toLowerCase().replace(/[^a-z0-9]/g, '');
+let site, urls = {}, frame, current;
+const open = async pass => {
+  const r = await fetch('data.bin', {cache: 'no-cache'}); if (!r.ok) throw Error('load');
+  const buf = new Uint8Array(await r.arrayBuffer());
+  const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(pass), 'PBKDF2', false, ['deriveKey']);
+  const key = await crypto.subtle.deriveKey({name:'PBKDF2', hash:'SHA-256', salt: buf.slice(0,16), iterations: 1000000}, base, {name:'AES-GCM', length:256}, false, ['decrypt']);
+  let plain; try { plain = await crypto.subtle.decrypt({name:'AES-GCM', iv: buf.slice(16,28)}, key, buf.slice(28)); } catch { throw Error('password'); }
+  site = JSON.parse(new TextDecoder().decode(plain));
+  const blob = (t, d) => URL.createObjectURL(new Blob([d], {type: t})), bytes = b => Uint8Array.from(atob(b), c => c.charCodeAt(0));
+  for (const [n, [t, b]] of Object.entries(site.files)) if (t !== 'text/css') urls[n] = blob(t, bytes(b));
+  for (const [n, [t, b]] of Object.entries(site.files)) if (t === 'text/css') urls[n] = blob(t, new TextDecoder().decode(bytes(b)).replace(/url\(([^)]+)\)/g, (m, u) => urls[u] ? 'url(' + urls[u] + ')' : m));
+};
+const show = () => {
+  const [name, id] = decodeURIComponent(location.hash.slice(1)).split('/'), page = site.pages[name] ? name : 'index.html';
+  const jump = () => { const d = frame.contentDocument, e = id && d.getElementById(id); e ? e.scrollIntoView({behavior: 'instant'}) : frame.contentWindow.scrollTo({top: 0, behavior: 'instant'}); };
+  if (page === current) return jump();
+  current = page;
+  frame.onload = () => { const d = frame.contentDocument; document.title = d.title;
+    d.addEventListener('click', e => { const a = e.target.closest('a'); if (!a) return; const h = a.getAttribute('href');
+      if (h[0] === '#') { e.preventDefault(); d.getElementById(h.slice(1))?.scrollIntoView(); return; }
+      if (/^[a-z]+:/.test(h)) { a.target = h.startsWith('http') ? '_blank' : '_top'; a.rel = 'noopener'; return; }
+      e.preventDefault(); const next = '#' + h.replace('#', '/'); next === location.hash ? jump() : location.hash = next; });
+    jump(); };
+  frame.srcdoc = site.pages[page].replace(/(src|href)="([^"]+)"/g, (m, k, u) => urls[u] ? k + '="' + urls[u] + '"' : m);
+};
+const start = () => { $('f').remove(); frame = document.createElement('iframe'); frame.title = 'Website preview'; document.body.append(frame); addEventListener('hashchange', show); show(); };
+$('f').addEventListener('submit', async e => { e.preventDefault(); $('b').disabled = true; $('msg').textContent = 'Opening...';
+  try { await open(norm($('p').value)); start(); }
+  catch (x) { $('b').disabled = false; $('msg').textContent = x.message === 'password' ? 'That password did not work. Please check it and try again.' : 'The page could not load. Check your connection and try again.'; } });
+}</script></body></html>
